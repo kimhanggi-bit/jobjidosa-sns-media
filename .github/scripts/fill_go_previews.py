@@ -2,7 +2,8 @@
 """go/*.html 이동 페이지에 SNS 미리보기 정보(제목, 대표 이미지)를 채운다.
 
 - 제목: index.html과 그 git 기록에 있는 링크 제목. 못 찾으면 지어내지 않고 목록으로 알린다.
-- 이미지: media/ 에서 글 번호가 같은 폴더의 slide_1.png. _v2처럼 교체본이 있으면 가장 높은 판.
+- 이미지: media/ 에서 글 번호가 같은 폴더의 첫 장. 카드뉴스(slide_1.png)를 먼저 쓰고, 없으면
+  만화(page_1.jpg)를 쓴다. _v2처럼 교체본이 있으면 가장 높은 판.
 - 이동 주소와 파일 이름은 바꾸지 않는다. 쓰기 전에 모든 페이지에서 추가한 부분을 되돌려
   원본과 똑같은지 검사하고, 하나라도 다르면 아무 파일도 쓰지 않고 실패한다.
 
@@ -19,6 +20,7 @@ BASE_URL = "https://kimhanggi-bit.github.io/jobjidosa-sns-media"
 SITE_NAME = "JOB지도사 김항기코치"
 PLACEHOLDER = "<title>이동 중...</title>"
 BEGIN, END = "<!-- preview:begin -->", "<!-- preview:end -->"
+FIRST_SLIDES = ("slide_1.png", "page_1.jpg")
 BLOCK_RE = re.compile(re.escape(BEGIN) + ".*?" + re.escape(END), re.S)
 LINK_RE = re.compile(r"""<a href='[^']*/go/([0-9a-f]+)\.html'[^>]*>(.*?)</a>""")
 TARGET_RES = (
@@ -50,15 +52,18 @@ def load_titles(root):
 
 
 def find_image(root, post_id):
-    """같은 글 번호 폴더의 첫 슬라이드 경로(저장소 기준). 없으면 None."""
-    best = None
+    """같은 글 번호 폴더의 첫 장 경로(저장소 기준). 없으면 None."""
+    folders = []
     for folder in (root / "media").glob(f"*_{post_id}*"):
         m = re.search(rf"_{post_id}(?:_v(\d+))?$", folder.name)
-        if m and (folder / "slide_1.png").is_file():
-            version = int(m[1] or 1)
-            if best is None or version > best[0]:
-                best = (version, f"media/{folder.name}/slide_1.png")
-    return best and best[1]
+        if m:
+            folders.append((int(m[1] or 1), folder))
+    folders.sort(reverse=True)
+    for name in FIRST_SLIDES:
+        for _, folder in folders:
+            if (folder / name).is_file():
+                return f"media/{folder.name}/{name}"
+    return None
 
 
 def targets(page):
