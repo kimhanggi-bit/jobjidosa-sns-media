@@ -1,0 +1,78 @@
+# 이동 페이지(go/*.html)에 미리보기를 채워서 GitHub Pages에 배포한다.
+#
+# 일부러 main에 커밋하지 않는다. PC의 봇은 pull 없이 git push만 하므로,
+# 여기서 main에 커밋하면 봇의 다음 푸시가 거절되어 게시가 멈춘다.
+#
+# 배포는 Settings > Pages > Source가 "GitHub Actions"일 때만 한다.
+# 그 전에는 기존 방식의 배포가 그대로 동작하고, 이 작업은 검사만 한다.
+name: Pages with link previews
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ steps.mode.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # 제목을 index.html의 기록에서 찾는다
+          filter: blob:limit=64k # 지난 이미지까지 받지 않는다
+          persist-credentials: false
+
+      - name: 미리보기 채우기
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          # 채우기가 실패하면 파일은 원본 그대로이다. 이미지와 이동 페이지의 게시가
+          # 미리보기 때문에 멈추지 않도록, PR이 아니면 경고만 남기고 원본을 배포한다.
+          if ! python3 .github/scripts/fill_go_previews.py; then
+            [ "$EVENT" != pull_request ] || exit 1
+            echo "::warning::미리보기를 채우지 못해 원본 페이지를 배포합니다."
+          fi
+
+      - name: Pages 배포 방식 확인
+        id: mode
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 조회가 실패하면 배포를 시도한다. 일시적인 오류로 게시가 멈추지 않게 하기 위해서다.
+          type=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type) || type=workflow
+          if [ "$type" = workflow ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Settings > Pages > Source가 GitHub Actions가 아니어서 배포하지 않습니다."
+          fi
+
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.mode.outputs.deploy == 'true'
+        with:
+          path: .
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
